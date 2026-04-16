@@ -20,8 +20,8 @@ last_joint_mount:
 
 # Gripper motor config
 motor_type: "DM4310"
-motor_kp: 20.0
-motor_kd: 0.5
+motor_kp: 5.0
+motor_kd: 0.3
 
 # Gripper limits (null = needs calibration)
 gripper_limits: null
