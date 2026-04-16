@@ -121,7 +121,6 @@ class DMSingleMotorCanInterface(CanInterface):
         self.control_mode = control_mode
         self.cmd_idoffset = ControlMode.get_id_offset(self.control_mode)
         self.receive_mode = receive_mode
-
     def _get_frame_id(self, motor_id: int) -> int:
         """Calculate the Control Frame ID for a given motor."""
         return self.cmd_idoffset + motor_id
@@ -474,8 +473,12 @@ class DMChainCanInterface(MotorChain):
     def start_thread(self) -> None:
         # clean error again for motor with timeout enabled
         self._motor_on()
-        thread = threading.Thread(target=self._set_torques_and_update_state)
-        thread.start()
+        self._control_thread = threading.Thread(
+            target=self._set_torques_and_update_state,
+            name=f"{self}_control",
+            daemon=True,
+        )
+        self._control_thread.start()
         time.sleep(0.1)
         while self.state is None:
             time.sleep(0.1)
@@ -538,6 +541,9 @@ class DMChainCanInterface(MotorChain):
                     time.sleep(0.0005)  # this is necessary, else the locks will not be released
                     rate_recorder.track()
                 except Exception as e:
+                    if not self.running:
+                        logging.info(f"{self}: control loop stopped during shutdown")
+                        return
                     print(f"DM Error in control loop: {e}")
                     self.running = False
                     raise e
@@ -563,6 +569,8 @@ class DMChainCanInterface(MotorChain):
                     torque=torque,
                 )
             except Exception as e:
+                if not self.running:
+                    raise e
                 logging.error(f"{idx}th motor at DMChainCanInterface {self} failed with info {motor_info}")
                 raise e
 
@@ -619,6 +627,22 @@ class DMChainCanInterface(MotorChain):
 
     def close(self) -> None:
         self.running = False
+        control_thread = getattr(self, "_control_thread", None)
+        if control_thread is not None and control_thread.is_alive():
+            control_thread.join(timeout=1.0)
+            if control_thread.is_alive():
+                try:
+                    self.motor_interface.close()
+                except Exception as exc:
+                    logging.warning(f"{self}: failed to close motor interface: {exc}")
+                control_thread.join(timeout=2.0)
+                if control_thread.is_alive():
+                    logging.warning(f"{self}: control thread did not stop cleanly")
+                return
+        try:
+            self.motor_interface.close()
+        except Exception as exc:
+            logging.warning(f"{self}: failed to close motor interface: {exc}")
 
 
 class MultiDMChainCanInterface(MotorChain):

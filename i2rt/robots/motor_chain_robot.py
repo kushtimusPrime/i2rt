@@ -91,9 +91,9 @@ class MotorChainRobot(Robot):
             )
 
             # Auto-detect gripper limits if enabled and gripper_limits is None
-            print(
-                f"initializing motorchain robot, gripper_limits: {gripper_limits}, enable_gripper_calibration: {enable_gripper_calibration}"
-            )
+            # print(
+            #     f"initializing motorchain robot, gripper_limits: {gripper_limits}, enable_gripper_calibration: {enable_gripper_calibration}"
+            # )
             if gripper_limits is None and enable_gripper_calibration:
                 from i2rt.robots.utils import detect_gripper_limits
 
@@ -194,7 +194,11 @@ class MotorChainRobot(Robot):
         self._check_current_qpos_in_joint_limits()
 
         self._stop_event = threading.Event()  # Add a stop event
-        self._server_thread = threading.Thread(target=self.start_server, name="robot_server")
+        self._server_thread = threading.Thread(
+            target=self.start_server,
+            name="robot_server",
+            daemon=True,
+        )
         self._server_thread.start()
 
         if not zero_gravity_mode:
@@ -266,27 +270,34 @@ class MotorChainRobot(Robot):
 
         logging.info("initializing, ....")
 
-        while not self._stop_event.is_set():  # Check the stop event
-            current_time = time.time()
-            elapsed_time = current_time - last_time
+        try:
+            while not self._stop_event.is_set():  # Check the stop event
+                current_time = time.time()
+                elapsed_time = current_time - last_time
 
-            self.update()
-            if not self.motor_chain.running:
-                raise RuntimeError(f"{self}: motor_chain_robot's motor chain is not running, exiting the robot server")
-            time.sleep(0.004)
+                self.update()
+                if not self.motor_chain.running:
+                    if self._stop_event.is_set():
+                        break
+                    raise RuntimeError(f"{self}: motor_chain_robot's motor chain is not running, exiting the robot server")
+                time.sleep(0.004)
 
-            iteration_count += 1
-            if elapsed_time >= 10.0:
-                control_frequency = iteration_count / elapsed_time
-                # Overwrite the current line with the new frequency information
-                logging.info(f"{self}: Grav Comp Control Frequency: {control_frequency:.2f} Hz")
-                if control_frequency < 100:
-                    logging.warning(
-                        f"{self}: Gravity compensation control loop is slow, current frequency: {control_frequency:.2f} Hz"
-                    )
-                # Reset the counter and timer
-                last_time = current_time
-                iteration_count = 0
+                iteration_count += 1
+                if elapsed_time >= 10.0:
+                    control_frequency = iteration_count / elapsed_time
+                    # Overwrite the current line with the new frequency information
+                    logging.info(f"{self}: Grav Comp Control Frequency: {control_frequency:.2f} Hz")
+                    if control_frequency < 100:
+                        logging.warning(
+                            f"{self}: Gravity compensation control loop is slow, current frequency: {control_frequency:.2f} Hz"
+                        )
+                    # Reset the counter and timer
+                    last_time = current_time
+                    iteration_count = 0
+        except Exception:
+            if self._stop_event.is_set() or not self.motor_chain.running:
+                return
+            raise
 
     def update(self) -> None:
         """Update the robot.
@@ -450,14 +461,15 @@ class MotorChainRobot(Robot):
         """
         pos = self._clip_robot_joint_pos_command(joint_state["pos"])
         vel = joint_state["vel"]
-        self._commands = JointCommands.init_all_zero(len(self.motor_chain))
         kp = joint_state.get("kp", self._kp)
         kd = joint_state.get("kd", self._kd)
+        commands = JointCommands.init_all_zero(len(self.motor_chain))
+        commands.pos = self.remapper.to_robot_joint_pos_space(pos)
+        commands.vel = self.remapper.to_robot_joint_vel_space(vel)
+        commands.kp = kp
+        commands.kd = kd
         with self._command_lock:
-            self._commands.pos = self.remapper.to_robot_joint_pos_space(pos)
-            self._commands.vel = self.remapper.to_robot_joint_vel_space(vel)
-            self._commands.kp = kp
-            self._commands.kd = kd
+            self._commands = commands
 
     def zero_torque_mode(self) -> None:
         logging.info(f"Entering zero_torque_mode for {self}")
@@ -512,11 +524,14 @@ class MotorChainRobot(Robot):
             time.sleep(time_interval_s / steps)
 
     def close(self) -> None:
-        """Safely close the robot by setting all torques to zero."""
+        """Safely close the robot and stop its background threads."""
         # self.move_to_zero()
         self._stop_event.set()  # Signal the thread to stop
-        self._server_thread.join()  # Wait for the thread to finish
+        self.motor_chain.running = False
         self.motor_chain.close()
+        self._server_thread.join(timeout=2.0)  # Wait for the thread to finish
+        if self._server_thread.is_alive():
+            logging.warning(f"{self}: robot server thread did not stop cleanly")
         print("Robot closed with all torques set to zero.")
 
     def update_kp_kd(self, kp: np.ndarray, kd: np.ndarray) -> None:

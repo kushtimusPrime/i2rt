@@ -49,11 +49,19 @@ def get_yam_robot(
     joint_limits[:,1] += 0.15
 
     motor_directions = [1, 1, 1, 1, 1, 1]
-    kp = np.array([80, 80, 80, 40, 10, 10])
-    kd = np.array([5, 5, 5, 1.5, 1.5, 1.5])
+    kp = np.array([49, 49, 75, 16, 9.5, 10])
+    kd = np.array([1.5, 2.3, 5.1, 0.5, 0.3, 0.5])
+    # kp = np.array([70, 57, 65, 11, 4.5, 5])
+    # kd = np.array([3.5, 3.1, 5.1, 0.5, 0.3, 0.5])
+    # default kp kd
+    # kp = np.array([80, 80, 80, 40, 10, 10])
+    # kd = np.array([5, 5, 5, 1.5, 1.5, 1.5])
     if with_gripper:
         motor_type = gripper_type.get_motor_type()
         gripper_kp, gripper_kd = gripper_type.get_motor_kp_kd()
+        gripper_kp += -15
+        gripper_kd += -0.2
+        # print(f"gripper_kp: {gripper_kp}, gripper_kd: {gripper_kd}")
         assert motor_type != ""
         logging.info(
             f"adding gripper motor with type: {motor_type}, gripper_kp: {gripper_kp}, gripper_kd: {gripper_kd}"
@@ -74,7 +82,7 @@ def get_yam_robot(
         start_thread=False,
     )
     motor_states = motor_chain.read_states()
-    print(f"motor_states: {motor_states}")
+    # print(f"motor_states: {motor_states}")
     motor_chain.close()
 
     current_pos = [m.pos for m in motor_states]
