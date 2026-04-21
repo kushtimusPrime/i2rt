@@ -302,7 +302,7 @@ class MotorChainRobot(Robot):
                     if self._stop_event.is_set():
                         break
                     raise RuntimeError(f"{self}: motor_chain_robot's motor chain is not running, exiting the robot server")
-                time.sleep(0.004)
+                time.sleep(0.001)
 
                 iteration_count += 1
                 if elapsed_time >= 10.0:
